@@ -1,0 +1,6 @@
+id=lsp_updater
+name=LSP Updater (LSP 模块自动更新器)
+version=v1.0.2
+versionCode=102
+author=lyfiiu
+description=全自动 LSPosed 模块更新器：无 API 限频检测、严格防降级与 APK 签名校验、支持自定义源与原生 WebUI 管理。

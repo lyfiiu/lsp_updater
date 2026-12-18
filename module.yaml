@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/KernelSU-Modules/tools/main/schemas/module.schema.json
+schemaVersion: 1
+id: lsp_updater
+name: LSP Updater (LSP 模块自动更新器)
+summary: 无 API 限频的 LSPosed 模块全自动更新器：支持后台定时检测、严格防降级与 APK 签名 SHA-256 校验、自定义 GitHub/CodeFloe 源及原生 WebUI 管理。
+description: README.md
+license: GPL-3.0-only
+homepage: https://github.com/lyfiiu/lsp_updater
+support: https://github.com/lyfiiu/lsp_updater/issues
+tags:
+  - lsposed
+  - xposed
+  - updater
+  - webui
+  - automation
+icon: assets/icon.png
+metamodule: false
+authors:
+  - name: lyfiiu
+    url: https://github.com/lyfiiu
+compatibility:
+  androidMinApi: 29
+release:
+  assetPattern: "lsp_updater-*.zip"

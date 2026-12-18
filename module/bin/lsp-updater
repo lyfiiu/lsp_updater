@@ -1,0 +1,25 @@
+#!/system/bin/sh
+MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+export PATH="/data/adb/ksu/bin:/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/vendor/bin:$PATH"
+
+# Restore Android runtime env (BOOTCLASSPATH / ANDROID_*) when launched from clean contexts (service.sh, ksu.exec, action.sh)
+if [ -z "$BOOTCLASSPATH" ] || [ -z "$ANDROID_ART_ROOT" ]; then
+    for _p in $(pidof zygote64 2>/dev/null) $(pidof system_server 2>/dev/null) 1; do
+        if [ -r "/proc/$_p/environ" ]; then
+            _env=$(tr '\0' '\n' < "/proc/$_p/environ" 2>/dev/null | grep -E '^(BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|ANDROID_ROOT|ANDROID_DATA|ANDROID_ART_ROOT|ANDROID_I18N_ROOT|ANDROID_TZDATA_ROOT|ANDROID_STORAGE|ANDROID_ASSETS)=' | sed "s/'/'\\\\''/g; s/=/='/; s/\$/'/; s/^/export /")
+            if [ -n "$_env" ]; then
+                eval "$_env"
+            fi
+            [ -n "$BOOTCLASSPATH" ] && [ -n "$ANDROID_ART_ROOT" ] && break
+        fi
+    done
+fi
+[ -z "$ANDROID_ROOT" ] && export ANDROID_ROOT=/system
+[ -z "$ANDROID_DATA" ] && export ANDROID_DATA=/data
+
+DALVIKVM="/apex/com.android.art/bin/dalvikvm"
+if [ ! -x "$DALVIKVM" ]; then
+    DALVIKVM="$(command -v dalvikvm 2>/dev/null || echo /system/bin/dalvikvm)"
+fi
+
+exec "$DALVIKVM" -Xms16m -Xmx256m -cp "$MODDIR/bin/lspupdater.dex" lspupdater.Main "$@"

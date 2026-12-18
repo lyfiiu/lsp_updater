@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>LSP 模块自动更新器</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-main">
+        <div>
+          <h1 class="app-title">LSP 模块更新器</h1>
+          <p class="app-sub" id="subtitle">正在连接后台服务…</p>
+        </div>
+        <span class="pill pill-neutral" id="daemon-pill">检测中</span>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Pending Soft-Reboot Reminder Banner -->
+      <section class="banner banner-warn hidden" id="reboot-banner" role="status">
+        <div class="banner-title">包含 system 系统框架模块已更新</div>
+        <div class="banner-desc" id="reboot-banner-text"></div>
+        <div class="banner-note">更新器绝不会自动重启手机；请在方便时手动执行一次软重启使其生效。</div>
+      </section>
+
+      <!-- TAB 1: MODULES -->
+      <section class="tab-panel active" id="tab-modules" aria-label="模块列表">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">已安装模块</span>
+            <strong class="stat-value" id="stat-total">-</strong>
+          </div>
+          <div class="stat-card stat-accent">
+            <span class="stat-label">发现更新</span>
+            <strong class="stat-value" id="stat-updates">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">上次检查</span>
+            <strong class="stat-value stat-sm" id="stat-lastcheck">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">检查周期</span>
+            <strong class="stat-value stat-sm" id="stat-interval">-</strong>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary" id="btn-check">立即检查</button>
+          <button type="button" class="btn btn-tonal" id="btn-update-all">更新全部</button>
+          <button type="button" class="btn btn-outline" id="btn-run-auto">执行自动更新</button>
+        </div>
+
+        <div class="search-wrap">
+          <input type="search" id="search-input" class="input" placeholder="搜索模块名或包名…" autocomplete="off">
+        </div>
+
+        <div class="filter-row" id="filter-row" role="tablist" aria-label="状态筛选">
+          <button type="button" class="chip active" data-filter="all">全部</button>
+          <button type="button" class="chip" data-filter="updates">可更新</button>
+          <button type="button" class="chip" data-filter="enabled">已启用</button>
+          <button type="button" class="chip" data-filter="pinned">已跳过</button>
+          <button type="button" class="chip" data-filter="untracked">未收录</button>
+        </div>
+
+        <div class="module-list" id="module-list">
+          <div class="empty-state">正在读取已安装的 LSPosed 模块…</div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SETTINGS -->
+      <section class="tab-panel" id="tab-settings" aria-label="更新设置">
+        <div class="card">
+          <h2 class="section-title">自动更新策略</h2>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">启用后台定时自动更新</div>
+              <div class="switch-desc">开机后自动运行低功耗守护进程，按周期静默检查并安装新版</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-auto-update">
+          </label>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">自动更新含 system 作用域的模块</div>
+              <div class="switch-desc">后台静默安装，完成后推送提醒，绝不自动重启手机</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-auto-system">
+          </label>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">仅自动更新 LSPosed 已启用模块</div>
+              <div class="switch-desc">关闭后，已在 LSPosed 中停用的模块也会随定时任务更新</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-enabled-only">
+          </label>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">仅在 Wi-Fi 下自动检查下载</div>
+              <div class="switch-desc">关闭时 Wi-Fi 与移动数据均允许自动更新</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-wifi-only">
+          </label>
+
+          <div class="field-row">
+            <label for="cfg-interval" class="field-label">定时检查间隔</label>
+            <select id="cfg-interval" class="select">
+              <option value="3">每 3 小时</option>
+              <option value="6">每 6 小时（默认）</option>
+              <option value="12">每 12 小时</option>
+              <option value="24">每 24 小时</option>
+              <option value="48">每 48 小时</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="section-title">安全校验与通知</h2>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">严格校验 APK 签名一致</div>
+              <div class="switch-desc">安装前比对 v1/v2/v3 签名证书 SHA-256，防止签名冲突或来源异常</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-verify-sig">
+          </label>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">允许预发布版（Pre-release）</div>
+              <div class="switch-desc">开启后会从 releases.atom 获取最新测试/预发布版本</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-prerelease">
+          </label>
+
+          <label class="switch-row">
+            <div class="switch-info">
+              <div class="switch-title">更新完成后推送系统通知</div>
+              <div class="switch-desc">在通知栏汇总本次更新的模块与软重启提示</div>
+            </div>
+            <input type="checkbox" class="toggle" id="cfg-notify-update">
+          </label>
+
+          <div class="field-col">
+            <label for="cfg-proxy" class="field-label">可选 GitHub 加速前缀（留空直连）</label>
+            <input type="url" id="cfg-proxy" class="input" placeholder="例如 https://ghfast.top/ （有代理建议留空）" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary" id="btn-save-cfg">保存设置</button>
+          <button type="button" class="btn btn-tonal" id="btn-test-notify">测试通知</button>
+          <button type="button" class="btn btn-outline" id="btn-restart-daemon">重启守护</button>
+        </div>
+      </section>
+
+      <!-- TAB 3: LOGS & HISTORY -->
+      <section class="tab-panel" id="tab-logs" aria-label="更新记录与日志">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="section-title">更新历史</h2>
+            <button type="button" class="btn-mini" id="btn-refresh-logs">刷新</button>
+          </div>
+          <div class="history-list" id="history-list">
+            <div class="empty-state">暂无更新记录</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="section-title">运行日志</h2>
+            <button type="button" class="btn-mini btn-mini-danger" id="btn-clear-logs">清空</button>
+          </div>
+          <pre class="log-box" id="log-box">暂无日志</pre>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="主导航">
+      <button type="button" class="nav-item active" data-tab="modules">
+        <span class="nav-dot"></span>
+        <span>模块</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="settings">
+        <span class="nav-dot"></span>
+        <span>设置</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="logs">
+        <span class="nav-dot"></span>
+        <span>日志</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Custom Source Modal Dialog -->
+  <dialog class="modal" id="source-dialog">
+    <form method="dialog" class="modal-card" id="source-form">
+      <h3 class="modal-title">配置自定义更新源</h3>
+      <p class="modal-sub" id="source-modal-pkg"></p>
+      <div class="field-col">
+        <label for="source-input" class="field-label">仓库地址规范</label>
+        <input type="text" id="source-input" class="input" placeholder="留空或填 auto 表示默认官方 Xposed-Modules-Repo" autocomplete="off">
+      </div>
+      <div class="hint-box">
+        支持格式：<br>
+        • <code>auto</code>（自动查 Xposed-Modules-Repo/&lt;包名&gt;）<br>
+        • <code>github:owner/repo</code>（GitHub 仓库）<br>
+        • <code>github:owner/repo#tag前缀</code>（按 Tag 前缀筛选，如 <code>#xposed-</code>）<br>
+        • <code>codefloe:owner/repo</code>（CodeFloe 仓库）
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btn-source-reset">恢复默认</button>
+        <button type="button" class="btn btn-outline" id="btn-source-cancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="btn-source-save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

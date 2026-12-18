@@ -1,0 +1,83 @@
+#!/system/bin/sh
+MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+DATADIR="/data/adb/lsp_updater"
+PIDFILE="$DATADIR/daemon.pid"
+CFGFILE="$DATADIR/config.json"
+STATEFILE="$DATADIR/state.json"
+
+mkdir -p "$DATADIR"
+
+# Single-instance guard (wait for old instance to exit before writing new PID)
+if [ -f "$PIDFILE" ]; then
+    OLDPID=$(cat "$PIDFILE" 2>/dev/null)
+    if [ -n "$OLDPID" ] && [ "$OLDPID" != "$$" ] && [ -d "/proc/$OLDPID" ]; then
+        if grep -q "lsp-updaterd" "/proc/$OLDPID/cmdline" 2>/dev/null; then
+            kill "$OLDPID" 2>/dev/null
+            i=0
+            while [ "$i" -lt 6 ] && [ -d "/proc/$OLDPID" ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if [ -d "/proc/$OLDPID" ] && grep -q "lsp-updaterd" "/proc/$OLDPID/cmdline" 2>/dev/null; then
+                kill -9 "$OLDPID" 2>/dev/null
+            fi
+        fi
+    fi
+fi
+
+echo "$$" > "$PIDFILE"
+trap '[ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"; exit 0' INT TERM
+
+# Initialize config/state on very first boot if absent
+if [ ! -f "$CFGFILE" ]; then
+    "$MODDIR/bin/lsp-updater" status >/dev/null 2>&1
+fi
+
+LAST_ATTEMPT=0
+
+read_json_bool() {
+    # $1=file $2=key $3=default
+    if [ ! -f "$1" ]; then echo "$3"; return; fi
+    val=$(grep -E "\"$2\"[[:space:]]*:" "$1" 2>/dev/null | head -n 1 | sed -E 's/.*:[[:space:]]*(true|false).*/\1/')
+    case "$val" in
+        true|false) echo "$val" ;;
+        *) echo "$3" ;;
+    esac
+}
+
+read_json_int() {
+    # $1=file $2=key $3=default
+    if [ ! -f "$1" ]; then echo "$3"; return; fi
+    val=$(grep -E "\"$2\"[[:space:]]*:" "$1" 2>/dev/null | head -n 1 | sed -E 's/.*:[[:space:]]*([0-9]+).*/\1/')
+    case "$val" in
+        ''|*[!0-9]*) echo "$3" ;;
+        *) echo "$val" ;;
+    esac
+}
+
+while true; do
+    # Exit cleanly if module was disabled or removed
+    if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] || [ ! -d "$MODDIR" ]; then
+        rm -f "$PIDFILE"
+        exit 0
+    fi
+
+    AUTO_ON=$(read_json_bool "$CFGFILE" "auto_update" "true")
+    if [ "$AUTO_ON" = "true" ]; then
+        HOURS=$(read_json_int "$CFGFILE" "interval_hours" "6")
+        [ "$HOURS" -lt 1 ] && HOURS=1
+        INTERVAL=$((HOURS * 3600))
+        LAST_AUTO=$(read_json_int "$STATEFILE" "last_auto_ts" "0")
+        NOW=$(date +%s)
+        ELAPSED=$((NOW - LAST_AUTO))
+        SINCE_TRY=$((NOW - LAST_ATTEMPT))
+
+        # Trigger if interval elapsed AND at least 15 minutes since last retry attempt
+        if [ "$ELAPSED" -ge "$INTERVAL" ] && [ "$SINCE_TRY" -ge 900 ]; then
+            LAST_ATTEMPT=$NOW
+            "$MODDIR/bin/lsp-updater" auto >/dev/null 2>&1
+        fi
+    fi
+
+    sleep 300
+done

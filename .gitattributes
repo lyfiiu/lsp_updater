@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.sh text eol=lf
+module/module.prop text eol=lf
+module/bin/lsp-updater text eol=lf
+module/bin/lsp-updaterd text eol=lf
+*.png binary
+*.jpg binary
+*.dex binary
+*.zip binary
