@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build module DEX
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Extract release notes for tag
+        id: notes
+        run: |
+          TAG="${GITHUB_REF_NAME:-}"
+          OUT="/tmp/release-notes.md"
+          if [ -n "$TAG" ] && grep -q "^## ${TAG} " CHANGELOG.md; then
+            awk -v tag="## ${TAG} " '
+              index($0, tag) == 1 { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md > "$OUT"
+          else
+            cp CHANGELOG.md "$OUT"
+          fi
+          if [ ! -s "$OUT" ]; then
+            cp CHANGELOG.md "$OUT"
+          fi
+
+      - name: Publish KernelSU Module Release
+        uses: KernelSU-Modules/tools/actions/module-release@6c2e922216e07807f7cfd4331be6c80752a8b9e8
+        with:
+          module-dir: module
+          release-notes-file: /tmp/release-notes.md
+          dry-run: ${{ github.event_name == 'workflow_dispatch' }}
