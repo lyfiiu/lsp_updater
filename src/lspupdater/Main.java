@@ -842,6 +842,7 @@ public final class Main {
         if (!savedSysPid.isEmpty() && !currentSysPid.isEmpty() && !savedSysPid.equals(currentSysPid)) {
             state.put("pending_reboot_sys_pid", "");
             state.put("pending_reboot_modules", new JSONArray());
+            Store.saveState(state);
             Store.log("INFO system_server PID changed (" + savedSysPid + " -> " + currentSysPid + "), cleared pending soft-reboot banner");
         }
     }

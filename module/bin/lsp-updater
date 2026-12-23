@@ -17,9 +17,16 @@ fi
 [ -z "$ANDROID_ROOT" ] && export ANDROID_ROOT=/system
 [ -z "$ANDROID_DATA" ] && export ANDROID_DATA=/data
 
+APP_PROCESS="/system/bin/app_process64"
+if [ ! -x "$APP_PROCESS" ]; then
+    APP_PROCESS="/system/bin/app_process"
+fi
+if [ -x "$APP_PROCESS" ]; then
+    exec "$APP_PROCESS" -Djava.class.path="$MODDIR/bin/lspupdater.dex" -Xnoimage-dex2oat /system/bin --nice-name=lsp_updater lspupdater.Main "$@"
+fi
+
 DALVIKVM="/apex/com.android.art/bin/dalvikvm"
 if [ ! -x "$DALVIKVM" ]; then
     DALVIKVM="$(command -v dalvikvm 2>/dev/null || echo /system/bin/dalvikvm)"
 fi
-
 exec "$DALVIKVM" -Xms16m -Xmx256m -cp "$MODDIR/bin/lspupdater.dex" lspupdater.Main "$@"

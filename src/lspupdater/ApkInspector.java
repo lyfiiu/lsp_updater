@@ -80,6 +80,45 @@ public final class ApkInspector {
         return info;
     }
 
+    /**
+     * Lightweight check for whether an APK is an Xposed/LSPosed module (used only as fallback when LSPosed DB is absent).
+     */
+    public static boolean isXposedModule(String apkPath) {
+        try (ZipFile zf = new ZipFile(apkPath)) {
+            if (zf.getEntry("assets/xposed_init") != null
+                    || zf.getEntry("META-INF/xposed/module.prop") != null) {
+                return true;
+            }
+            ZipEntry manifest = zf.getEntry("AndroidManifest.xml");
+            if (manifest == null) return false;
+            byte[] axml = readAll(zf.getInputStream(manifest));
+            return containsXposedMetadata(axml);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean containsXposedMetadata(byte[] data) {
+        if (data == null || data.length < 8) return false;
+        ByteBuffer bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        if ((bb.getShort(0) & 0xffff) != RES_XML_TYPE) return false;
+        int pos = bb.getShort(2) & 0xffff;
+        while (pos + 8 <= data.length) {
+            int chunkType = bb.getShort(pos) & 0xffff;
+            int chunkSize = bb.getInt(pos + 4);
+            if (chunkSize < 8 || pos + chunkSize > data.length) break;
+            if (chunkType == RES_STRING_POOL_TYPE) {
+                String[] strings = parseStringPool(data, pos, chunkSize);
+                for (String s : strings) {
+                    if ("xposedmodule".equals(s)) return true;
+                }
+                return false;
+            }
+            pos += chunkSize;
+        }
+        return false;
+    }
+
     public static boolean signaturesMatch(Set<String> installed, Set<String> candidate) {
         if (installed == null || candidate == null || installed.isEmpty() || candidate.isEmpty()) {
             return false;

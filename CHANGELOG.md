@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.3 (103)
+- Remove `lspctl` CLI dependency to fix failures on LSPosed v2.2.3+ (`developer commands are only allowed from an ADB root shell`) in background daemon, WebUI, and Action contexts.
+- Read LSPosed's `modules_config.db` directly via an isolated read-only snapshot (supporting WAL mode and both classic LSPosed/JingMatrix and LSPosed-IT v2 schemas) using Android's native `app_process` + `SQLiteDatabase`, with automatic APK manifest scanning fallback.
+- Speed up local module and scope discovery from ~7s to <0.5s with zero `lspctl` forks.
+- Persist cleared pending soft-reboot banner immediately in `reconcileRebootBanner()`.
+
 ## v1.0.2 (102)
 - Filter out non-module bundled host APKs (`nonroot`, `embedded`, `official`, `lspatch`) whenever normal module APKs exist in a release, and cap fallback asset attempts to 3.
 - Add automatic retry and detailed error logging for APK downloads.

@@ -8,7 +8,8 @@
 
 ## 核心特性 / Features
 
-- **无新增 App 包名**：纯 DEX（`dalvikvm`）+ Shell 守护进程 + KernelSU 原生 WebUI，不安装额外安装包。
+- **无新增 App 包名**：纯 DEX（`app_process`）+ Shell 守护进程 + KernelSU 原生 WebUI，不安装额外安装包。
+- **全分支 LSPosed 兼容**：直接以隔离只读快照读取 LSPosed 配置数据库（`modules_config.db`，同时兼容原版 / JingMatrix / LSPosed-IT 两代数据库结构），无数据库时自动扫描 APK 兜底；彻底摆脱 `lspctl` 依赖，不受新版 LSPosed 对非 ADB Shell 的限制。
 - **零 GitHub API 限频检测**：直接通过 `Xposed-Modules-Repo/<packageName>` 的 `releases/latest` 重定向、`releases.atom` 与 `expanded_assets` 解析最新版本与附件，不受 GitHub REST API 每小时 60 次匿名限流影响。
 - **全自动后台定时更新**：极低占用守护进程 `lsp-updaterd`，默认每 **6 小时**自动检查并静默更新（可在 WebUI 中调整周期、开启仅 Wi-Fi、开启仅更新已启用模块或指定忽略/锁定版本列表）。
 - **多层安全校验**：
@@ -29,7 +30,7 @@
 
 - **Root 方案**：KernelSU / KernelSU-Next / APatch（支持 WebUI 与 Action）
 - **Android 版本**：Android 10+（API 29+）
-- **LSPosed**：已安装带有 `lspctl` CLI 的 LSPosed（如 LSPosed-IT / JingMatrix / 官方支持 `lspctl` 的分支）
+- **LSPosed**：任意分支 LSPosed（原版 / JingMatrix / LSPosed-IT 等，无需 `lspctl`）
 
 ---
 

@@ -1,8 +1,12 @@
 package lspupdater;
 
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -10,7 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,7 +26,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Interfaces with Android system tools (lspctl, pm, dumpsys, cmd notification, curl, getprop).
+ * Interfaces with Android system tools (pm, dumpsys, cmd notification, curl, getprop)
+ * and reads LSPosed's SQLite configuration database directly in read-only mode (no lspctl dependency).
  */
 public final class SystemBridge {
 
@@ -56,11 +63,14 @@ public final class SystemBridge {
         return name;
     }
 
-    public static String lspctlPath() {
-        return resolveBin("lspctl",
-                "/data/adb/ksu/bin/lspctl",
-                "/data/adb/modules/zygisk_lsposed/lspctl",
-                "/data/adb/modules/zygisk_lsposed/bin/lspctl");
+    private static final String[] LSPD_DB_CANDIDATES = {
+            "/data/adb/lspd/config/modules_config.db",
+            "/data/misc/lspd/config/modules_config.db"
+    };
+
+    private static final class DbModuleRecord {
+        boolean enabled;
+        final Set<String> scopes = new LinkedHashSet<>();
     }
 
     public static String curlPath() {
@@ -264,42 +274,77 @@ public final class SystemBridge {
 
     public static List<InstalledModule> listLspModules() {
         Map<String, String> apkMap = getInstalledApkPaths();
-        String lspctl = lspctlPath();
-        ExecResult r = exec(15, lspctl, "module", "list");
-        if (r.code != 0) {
-            throw new RuntimeException("lspctl module list failed (rc=" + r.code + "): " + (r.stderr + " " + r.stdout).trim());
+        if (apkMap.isEmpty()) {
+            throw new RuntimeException("pm list packages returned 0 packages");
         }
-        Map<String, InstalledModule> byPkg = new LinkedHashMap<>();
 
-        if (r.code == 0 && !r.stdout.isEmpty()) {
-            List<String[]> rawEntries = new ArrayList<>();
-            for (String line : r.stdout.split("\n")) {
-                line = line.trim();
-                if (line.isEmpty()) continue;
-                String[] parts = line.split("\\s+");
-                if (parts.length < 3) continue;
-                String state = parts[0];
-                String userId = parts[1];
-                String pkg = parts[2];
-                if (!"0".equals(userId)) continue;
+        Map<String, DbModuleRecord> dbRecords = readLspDatabase();
+        List<String[]> rawEntries = new ArrayList<>();
+        Map<String, DbModuleRecord> effectiveMeta = new HashMap<>();
+
+        if (dbRecords != null) {
+            List<String> sortedPkgs = new ArrayList<>(dbRecords.keySet());
+            Collections.sort(sortedPkgs);
+            for (String pkg : sortedPkgs) {
                 String apkPath = apkMap.get(pkg);
                 if (apkPath == null || !new File(apkPath).exists()) {
                     continue;
                 }
-                rawEntries.add(new String[]{state, pkg, apkPath});
+                rawEntries.add(new String[]{pkg, apkPath});
+                effectiveMeta.put(pkg, dbRecords.get(pkg));
             }
+        } else {
+            Store.log("WARN LSPosed modules_config.db unavailable; falling back to APK manifest scan");
+            List<String[]> thirdParty = new ArrayList<>();
+            for (Map.Entry<String, String> e : apkMap.entrySet()) {
+                String path = e.getValue();
+                if (path != null && path.startsWith("/data/app/") && new File(path).exists()) {
+                    thirdParty.add(new String[]{e.getKey(), path});
+                }
+            }
+            ExecutorService scanPool = Executors.newFixedThreadPool(8);
+            List<Future<String[]>> scanFutures = new ArrayList<>();
+            for (String[] item : thirdParty) {
+                scanFutures.add(scanPool.submit(() -> ApkInspector.isXposedModule(item[1]) ? item : null));
+            }
+            List<String[]> found = new ArrayList<>();
+            for (Future<String[]> f : scanFutures) {
+                try {
+                    String[] hit = f.get();
+                    if (hit != null) found.add(hit);
+                } catch (Exception ignored) {}
+            }
+            scanPool.shutdown();
+            Collections.sort(found, (a, b) -> a[0].compareTo(b[0]));
+            for (String[] item : found) {
+                rawEntries.add(item);
+                DbModuleRecord rec = new DbModuleRecord();
+                rec.enabled = true;
+                effectiveMeta.put(item[0], rec);
+            }
+        }
 
+        Map<String, InstalledModule> byPkg = new LinkedHashMap<>();
+        if (!rawEntries.isEmpty()) {
             ExecutorService pool = Executors.newFixedThreadPool(8);
             List<Future<InstalledModule>> futures = new ArrayList<>();
             for (String[] e : rawEntries) {
                 futures.add(pool.submit(() -> {
-                    String state = e[0];
-                    String pkg = e[1];
-                    String apkPath = e[2];
+                    String pkg = e[0];
+                    String apkPath = e[1];
+                    DbModuleRecord meta = effectiveMeta.get(pkg);
                     InstalledModule m = new InstalledModule();
                     m.packageName = pkg;
-                    m.enabled = "enabled".equalsIgnoreCase(state);
+                    m.enabled = meta != null && meta.enabled;
                     m.apkPath = apkPath;
+                    if (meta != null) {
+                        for (String target : meta.scopes) {
+                            m.scopes.add(target);
+                            if ("system".equals(target) || "android".equals(target)) {
+                                m.hasSystemScope = true;
+                            }
+                        }
+                    }
                     try {
                         ApkInspector.ApkInfo ai = ApkInspector.inspect(apkPath);
                         m.versionCode = Math.max(0, ai.versionCode);
@@ -310,22 +355,6 @@ public final class SystemBridge {
                         m.versionCode = 0;
                         m.versionName = "";
                         m.label = shortPkgName(pkg);
-                    }
-
-                    ExecResult sr = exec(8, lspctl, "scope", "list", pkg);
-                    if (sr.code == 0 && !sr.stdout.isEmpty()) {
-                        for (String sline : sr.stdout.split("\n")) {
-                            sline = sline.trim();
-                            if (sline.isEmpty()) continue;
-                            String[] sp = sline.split("\\s+");
-                            if (sp.length >= 2 && "0".equals(sp[0])) {
-                                String target = sp[1];
-                                m.scopes.add(target);
-                                if ("system".equals(target) || "android".equals(target)) {
-                                    m.hasSystemScope = true;
-                                }
-                            }
-                        }
                     }
                     return m;
                 }));
@@ -339,6 +368,155 @@ public final class SystemBridge {
             pool.shutdown();
         }
         return new ArrayList<>(byPkg.values());
+    }
+
+    /**
+     * Copies LSPosed's modules_config.db (along with -wal/-shm) to an isolated temp directory
+     * and reads modules, enabled states, and scopes in read-only mode.
+     * Supports both LSPosed v2/IT schema (modules_state table) and classic LSPosed/JingMatrix schema (mid + enabled in modules).
+     */
+    private static Map<String, DbModuleRecord> readLspDatabase() {
+        File srcDb = null;
+        for (String path : LSPD_DB_CANDIDATES) {
+            File f = new File(path);
+            if (f.exists() && f.isFile() && f.length() > 0) {
+                srcDb = f;
+                break;
+            }
+        }
+        if (srcDb == null) return null;
+
+        File tmpDir = new File("/data/local/tmp/lsp_updater_db_" + System.currentTimeMillis() + "_" + Thread.currentThread().getId());
+        if (!tmpDir.mkdirs()) return null;
+
+        SQLiteDatabase db = null;
+        try {
+            File dstDb = new File(tmpDir, "modules_config.db");
+            copyFileBytes(srcDb, dstDb);
+            File srcWal = new File(srcDb.getAbsolutePath() + "-wal");
+            if (srcWal.exists() && srcWal.isFile()) {
+                copyFileBytes(srcWal, new File(tmpDir, "modules_config.db-wal"));
+            }
+            File srcShm = new File(srcDb.getAbsolutePath() + "-shm");
+            if (srcShm.exists() && srcShm.isFile()) {
+                copyFileBytes(srcShm, new File(tmpDir, "modules_config.db-shm"));
+            }
+
+            db = SQLiteDatabase.openDatabase(dstDb.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+
+            Set<String> tables = new HashSet<>();
+            try (Cursor c = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)) {
+                while (c.moveToNext()) {
+                    tables.add(c.getString(0));
+                }
+            }
+            if (!tables.contains("modules")) {
+                return null;
+            }
+
+            Map<String, DbModuleRecord> records = new LinkedHashMap<>();
+
+            if (tables.contains("modules_state")) {
+                // Schema V2 (LSPosed-IT / v2.x): modules(module_pkg_name), modules_state(module_pkg_name, user_id, enabled), scope(module_pkg_name, app_pkg_name, user_id)
+                try (Cursor c = db.rawQuery("SELECT module_pkg_name FROM modules", null)) {
+                    while (c.moveToNext()) {
+                        String pkg = c.getString(0);
+                        if (pkg != null && !pkg.isEmpty()) {
+                            records.put(pkg, new DbModuleRecord());
+                        }
+                    }
+                }
+                try (Cursor c = db.rawQuery("SELECT module_pkg_name, enabled FROM modules_state WHERE user_id = 0", null)) {
+                    while (c.moveToNext()) {
+                        String pkg = c.getString(0);
+                        DbModuleRecord rec = records.get(pkg);
+                        if (rec != null) {
+                            rec.enabled = c.getInt(1) != 0;
+                        }
+                    }
+                }
+                if (tables.contains("scope")) {
+                    try (Cursor c = db.rawQuery("SELECT module_pkg_name, app_pkg_name FROM scope WHERE user_id = 0", null)) {
+                        while (c.moveToNext()) {
+                            String pkg = c.getString(0);
+                            String app = c.getString(1);
+                            DbModuleRecord rec = records.get(pkg);
+                            if (rec != null && app != null && !app.isEmpty()) {
+                                rec.scopes.add(app);
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Schema V1 (Classic LSPosed / JingMatrix): modules(mid, module_pkg_name, apk_path, enabled), scope(mid, app_pkg_name, user_id)
+                Set<String> modCols = new HashSet<>();
+                try (Cursor c = db.rawQuery("PRAGMA table_info(modules)", null)) {
+                    while (c.moveToNext()) {
+                        modCols.add(c.getString(1));
+                    }
+                }
+                boolean hasEnabled = modCols.contains("enabled");
+                boolean hasMid = modCols.contains("mid");
+                String sql = hasEnabled
+                        ? "SELECT module_pkg_name, enabled FROM modules"
+                        : "SELECT module_pkg_name, 0 FROM modules";
+                try (Cursor c = db.rawQuery(sql, null)) {
+                    while (c.moveToNext()) {
+                        String pkg = c.getString(0);
+                        if (pkg != null && !pkg.isEmpty()) {
+                            DbModuleRecord rec = new DbModuleRecord();
+                            rec.enabled = c.getInt(1) != 0;
+                            records.put(pkg, rec);
+                        }
+                    }
+                }
+                if (tables.contains("scope")) {
+                    String scopeSql = hasMid
+                            ? "SELECT m.module_pkg_name, s.app_pkg_name FROM scope s JOIN modules m ON s.mid = m.mid WHERE s.user_id = 0"
+                            : "SELECT module_pkg_name, app_pkg_name FROM scope WHERE user_id = 0";
+                    try (Cursor c = db.rawQuery(scopeSql, null)) {
+                        while (c.moveToNext()) {
+                            String pkg = c.getString(0);
+                            String app = c.getString(1);
+                            DbModuleRecord rec = records.get(pkg);
+                            if (rec != null && app != null && !app.isEmpty()) {
+                                rec.scopes.add(app);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return records;
+        } catch (Throwable t) {
+            Store.log("WARN readLspDatabase failed: " + t.getMessage());
+            return null;
+        } finally {
+            if (db != null) {
+                try { db.close(); } catch (Exception ignored) {}
+            }
+            deleteRecursive(tmpDir);
+        }
+    }
+
+    private static void copyFileBytes(File src, File dst) throws IOException {
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursive(c);
+        }
+        f.delete();
     }
 
     private static String shortPkgName(String pkg) {
